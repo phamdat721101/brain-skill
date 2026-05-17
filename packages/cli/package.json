@@ -16,7 +16,6 @@
     "clean": "rm -rf dist"
   },
   "dependencies": {
-    "@brain-skill/mcp": "*",
     "brain-skill": "*",
     "commander": "^12.1.0"
   }

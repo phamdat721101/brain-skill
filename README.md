@@ -1,66 +1,152 @@
 # brain-skill
 
-**One-line agent skill: ingest anything into your blockchain second brain.**
+**Ingest anything into a local markdown knowledge folder. Your AI agent reads from there.**
+
+URL? File? PDF? YouTube transcript? Sitemap? OCR'd screenshot? Pipe it through `brain-skill ingest` and you get a tidy tree of markdown files under `./knowledge/`. Claude Code, Cursor, Gemini CLI, Codex CLI, OpenCode, Kiro, Hermes, and Factory Droid all read those files via their built-in `Read` / `Glob` / `Grep` tools — no MCP server, no API keys, no cloud.
 
 ```ts
 import { createBrainSkill } from 'brain-skill';
 const brain = createBrainSkill();
-await brain.ingest('https://example.com/article');
-const { response } = await brain.query('What did I save?');
-```
-
-That's it. The skill auto-handles the on-chain subscription + FHE permit on first call, detects the source type, chunks the content for RAG, deduplicates against an offline cache, and uploads to your [fhe-ai-context](https://github.com/phamdat721101/privacy-context) second brain on Arbitrum Sepolia.
-
-Universal: works in Node 20+, browsers, and edge runtimes (Cloudflare Workers, Deno) with the same code.
-
----
-
-## Setup
-
-```bash
-npm install brain-skill
-```
-
-Then point it at your wallet:
-
-```bash
-cat > .env.brain <<EOF
-BRAIN_WALLET_ADDRESS=0xYourWalletHere
-BRAIN_PRIVATE_KEY=0xYourPrivateKeyHere
-EOF
-```
-
-Or pass them explicitly: `createBrainSkill({ walletAddress, privateKey })`.
-
----
-
-## Four ways to use it
-
-### 1. Function API (in any TS/JS code)
-
-```ts
-import { createBrainSkill } from 'brain-skill';
-
-const brain = createBrainSkill();        // reads BRAIN_* env vars
 await brain.ingest('https://example.com/post');
-await brain.ingest('./notes.pdf');
-await brain.ingest('a private journal entry', { encrypted: true });
-const { response, sources } = await brain.query('What did I read about FHE?');
+const sources = await brain.list();
 ```
 
-### 2. OpenAI / Anthropic function-calling
+---
+
+## Install — 30 seconds
+
+```bash
+git clone https://github.com/phamdat721101/brain-skill.git ~/.brain-skill
+cd ~/.brain-skill && ./setup
+```
+
+`./setup` auto-detects which AI agents you have installed and drops a `SKILL.md` into each. The first run takes ~60s (`npm install` + build); subsequent runs are instant.
+
+That's it. No wallet, no env vars required. Restart your AI agent and ask it: _"save https://example.com to my knowledge"_ or _"what did I save about X?"_.
+
+### Alternative: npx-from-GitHub
+
+```bash
+npx github:phamdat721101/brain-skill setup
+```
+
+`npx` clones into its temp cache; setup detects this and bootstraps a stable clone at `~/.brain-skill`.
+
+---
+
+## What gets installed where
+
+| Agent           | Skill file                                            |
+| --------------- | ----------------------------------------------------- |
+| Claude Code     | `~/.claude/skills/brain-skill/SKILL.md`               |
+| Cursor          | `~/.cursor/skills/brain-skill/SKILL.md`               |
+| Gemini CLI      | `~/.gemini/extensions/brain-skill/{gemini-extension.json, GEMINI.md}` |
+| Codex CLI       | `~/.codex/skills/brain-skill/SKILL.md`                |
+| OpenCode        | `~/.config/opencode/skills/brain-skill/SKILL.md`      |
+| Kiro            | `~/.kiro/skills/brain-skill/SKILL.md`                 |
+| Hermes          | `~/.hermes/skills/brain-skill/SKILL.md`               |
+| Factory Droid   | `~/.factory/skills/brain-skill/SKILL.md`              |
+
+`SKILL.md` is symlinked from `templates/SKILL.md` in the repo, so `git pull` propagates updates automatically. Setup also creates a `~/.brain-skill/bin/brain-skill` shell wrapper that the skill instructs agents to invoke.
+
+---
+
+## What gets ingested where
+
+```
+./knowledge/                              ← outputDir (configurable)
+├── INDEX.md                              top-level table of all sources
+└── 2026-05-17-example-com-post/          per-source slug: <date>-<title-or-host>
+    ├── README.md                         per-source frontmatter + chunk links
+    ├── chunk-001.md                      per-chunk file, YAML frontmatter + body
+    ├── chunk-002.md
+    └── chunk-003.md
+```
+
+Each `chunk-NNN.md` carries provenance (`source`, `chunk`, `total_chunks`, `heading_path`, `content_hash`, `ingested_at`) so your agent can reason about where a passage came from without re-fetching.
+
+The output dir is configurable via `BRAIN_OUTPUT_DIR=…`, the `--out <dir>` CLI flag, or `createBrainSkill({ outputDir })`.
+
+---
+
+## CLI
+
+```bash
+~/.brain-skill/bin/brain-skill ingest <source>      # ingest URL/file/text/pdf/youtube/sitemap/image
+~/.brain-skill/bin/brain-skill list                  # list ingested sources
+~/.brain-skill/bin/brain-skill init                  # write a .env.brain template
+
+~/.brain-skill/bin/brain-skill ingest <source> --out /path/to/dir
+```
+
+Add `~/.brain-skill/bin` to your `PATH` if you want the shorter `brain-skill ingest …`.
+
+---
+
+## Targeting a single agent
+
+```bash
+./setup --host claude-code        # one agent
+./setup --all                     # every supported agent (whether detected or not)
+./setup --dry-run                 # show what would happen, change nothing
+```
+
+---
+
+## Update
+
+```bash
+cd ~/.brain-skill && git pull && ./setup
+```
+
+---
+
+## Uninstall
+
+```bash
+cd ~/.brain-skill && ./setup --uninstall
+```
+
+Removes `brain-skill/SKILL.md` (or `gemini-extension.json` + `GEMINI.md` for Gemini) from every agent's skills dir. The `./knowledge/` folders you created stay where they are.
+
+---
+
+## How agents use it (typical conversation)
+
+1. **You ask** the agent _"save https://blog.cloudflare.com/something to my knowledge"_.
+2. **The agent runs** `~/.brain-skill/bin/brain-skill ingest https://blog.cloudflare.com/something` via its Bash tool.
+3. **brain-skill writes** `./knowledge/2026-05-17-blog-cloudflare-something/{README.md, chunk-001.md, …}` and prints the file paths.
+4. **Later, you ask** _"what did I save about Cloudflare?"_.
+5. **The agent runs** `Grep('Cloudflare', './knowledge/')` (or reads `./knowledge/INDEX.md`), finds the relevant chunks, opens them with its `Read` tool, and answers grounded in your saved content.
+
+No MCP server. No special SDKs. Just shell + filesystem.
+
+---
+
+## Direct API (for embedding into your own code)
+
+If you want brain-skill inside a Node script (rather than as a skill in an existing agent host), import it from the local clone:
 
 ```ts
-import OpenAI from 'openai';
-import { createBrainSkill, brainSkillTools, executeBrainSkillTool } from 'brain-skill';
+// Add to your project's package.json (no npm publish needed):
+//   "dependencies": { "brain-skill": "file:/Users/you/.brain-skill/packages/core" }
 
-const openai = new OpenAI();
+import { createBrainSkill } from 'brain-skill';
+const brain = createBrainSkill({ outputDir: './my-knowledge' });
+const result = await brain.ingest('https://example.com/post');
+console.log(result.dir, result.files);
+```
+
+For OpenAI / Anthropic function-calling agents:
+
+```ts
+import { brainSkillTools, executeBrainSkillTool, createBrainSkill } from 'brain-skill';
+
 const brain = createBrainSkill();
-
 const completion = await openai.chat.completions.create({
   model: 'gpt-4o-mini',
   messages,
-  tools: brainSkillTools,                  // ready-made tool schemas
+  tools: brainSkillTools,                    // 2 tools: ingest, list_sources
 });
 
 for (const call of completion.choices[0]!.message.tool_calls ?? []) {
@@ -72,41 +158,6 @@ for (const call of completion.choices[0]!.message.tool_calls ?? []) {
 ```
 
 For Claude, swap `brainSkillTools` for `brainSkillToolsAnthropic`.
-
-### 3. MCP server (Claude Desktop, Cursor, etc.)
-
-```bash
-npx -y @brain-skill/mcp
-```
-
-Or add it to your MCP client's config:
-
-```json
-{
-  "mcpServers": {
-    "brain-skill": {
-      "command": "npx",
-      "args": ["-y", "@brain-skill/mcp"],
-      "env": {
-        "BRAIN_WALLET_ADDRESS": "0xYourWallet",
-        "BRAIN_PRIVATE_KEY": "0xYourKey"
-      }
-    }
-  }
-}
-```
-
-### 4. CLI
-
-```bash
-npx brain-skill init                                    # write .env.brain
-npx brain-skill ingest https://example.com/article
-npx brain-skill query "What did I save about FHE?"
-npx brain-skill mcp                                     # run the MCP server
-npx brain-skill add --target claude-code                # scaffold a skill into your agent
-```
-
-`brain-skill add` targets: `claude-code`, `cursor`, `openai`, `generic`.
 
 ---
 
@@ -132,69 +183,36 @@ Auto-detected; you don't need to tell it which loader to use.
 
 ```
 ingest(source)
-  ├─ ensureReady()          subscribe + import FHE permit (idempotent, once per process)
-  ├─ loadSource(input)      detect → fetch/read/decode → normalized text + metadata
-  ├─ chunkSource(loaded)    recursive heading-aware chunker → RagChunk[] with SHA-256 hashes
-  ├─ dedupChunks(brainId)   filter against ~/.brain-skill/cache.json (or localStorage)
-  ├─ upload  | uploadEncrypted     plaintext (default) or AES-256-GCM with FHE-bound key halves
-  └─ rememberChunks         persist hashes so next ingest of the same source is a no-op
+  ├─ loadSource(input)       detect → fetch/read/decode → normalized text + metadata
+  ├─ chunkSource(loaded)     recursive heading-aware chunker → RagChunk[] with SHA-256 hashes
+  └─ writeKnowledgeFiles     <outputDir>/<slug>/{README.md, chunk-NNN.md} + regenerated INDEX.md
 ```
 
-Encryption uses the Web Crypto API (`crypto.subtle`) so the same code runs in Node, the browser, and edge runtimes. The 32-byte AES key is split into two 16-byte halves and stored on Arbitrum Sepolia in `BrainKeyVault` as FHE-encrypted `euint128` values.
-
----
-
-## API reference
-
-```ts
-createBrainSkill(config?: BrainSkillConfig): BrainSkill
-
-interface BrainSkill {
-  config: ResolvedBrainSkillConfig;
-  ingest(source: SourceInput, options?: IngestOptions): Promise<IngestResult>;
-  query(message: string, options?: QueryOptions):       Promise<ChatResponse>;
-  ensureReady(): Promise<void>;
-  listMyBrains(): Promise<Brain[]>;
-}
-
-type SourceInput = string | URL | Uint8Array | Blob;
-
-interface IngestOptions { brainId?: number; encrypted?: boolean }
-interface IngestResult  { brainId: number; chunksUploaded: number; chunksDeduped: number; source: {…} }
-```
-
-Tool exports for LLM integration:
-
-```ts
-brainSkillTools           // OpenAI format
-brainSkillToolsAnthropic  // Claude format
-brainSkillToolDefs        // raw {name, description, parameters} (MCP-friendly)
-executeBrainSkillTool({ name, args }, brain): Promise<…>
-```
+The chunker walks markdown headings → paragraphs → sentences and emits chunks with token-budget windows (~1500 chars target, 2000 hard max), preserving heading-path metadata for retrieval ergonomics.
 
 ---
 
 ## Configuration
 
-Every option is read from a `BRAIN_*` env var (lowest precedence) or passed to `createBrainSkill({…})` (highest):
+| Field            | Env var                   | Default          |
+| ---------------- | ------------------------- | ---------------- |
+| `outputDir`      | `BRAIN_OUTPUT_DIR`        | `./knowledge`    |
 
-| Field            | Env var                   | Default                              |
-| ---------------- | ------------------------- | ------------------------------------ |
-| `apiUrl`         | `BRAIN_API_URL`           | `https://13-229-63-192.sslip.io`     |
-| `chain`          | `BRAIN_CHAIN`             | `arbitrum-sepolia`                   |
-| `walletAddress`  | `BRAIN_WALLET_ADDRESS`    | _(required)_                         |
-| `privateKey`     | `BRAIN_PRIVATE_KEY`       | _(optional)_                         |
-| `autoSetup`      | —                         | `true`                               |
+The cloud-sync configuration (`apiUrl`, `walletAddress`, `privateKey`) is dormant in v0.3 — the corresponding code (`RestClient`, `ensureReady`, etc.) is still exported so a future opt-in flag can re-activate it. v0.3 is local-first by design.
 
 ---
 
-## Monorepo
+## Repo layout
 
 ```
-packages/
-├── core/         brain-skill          — universal library (this is what you import)
-├── mcp-server/   @brain-skill/mcp     — MCP stdio server
-└── cli/          @brain-skill/cli     — `brain-skill` binary (init/ingest/query/mcp/add)
+brain-skill/
+├── setup                      bash entry — auto-detect agents, install
+├── scripts/setup.mjs          installer orchestrator
+├── templates/SKILL.md         canonical skill manifest (symlinked into agents)
+├── packages/
+│   ├── core/                  brain-skill         — universal library
+│   └── cli/                   @brain-skill/cli    — `brain-skill` CLI
+└── README.md
 ```
 
 ```bash

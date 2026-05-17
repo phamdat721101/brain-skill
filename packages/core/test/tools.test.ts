@@ -8,19 +8,11 @@ import {
 } from '../src/tools.js';
 
 describe('tool definitions', () => {
-  it('exposes the four canonical tools across all formats', () => {
-    const expected = ['ingest', 'query', 'list_brains', 'ensure_ready'].sort();
+  it('exposes the two v0.3 tools across all formats', () => {
+    const expected = ['ingest', 'list_sources'].sort();
     expect(brainSkillToolDefs.map((t) => t.name).sort()).toEqual(expected);
     expect(brainSkillTools.map((t) => t.function.name).sort()).toEqual(expected);
     expect(brainSkillToolsAnthropic.map((t) => t.name).sort()).toEqual(expected);
-  });
-
-  it('OpenAI tools wrap parameters under `function`; Anthropic uses `input_schema`', () => {
-    const ingest = brainSkillTools.find((t) => t.function.name === 'ingest')!;
-    expect(ingest.type).toBe('function');
-    expect(ingest.function.parameters).toMatchObject({ type: 'object' });
-    const ingestA = brainSkillToolsAnthropic.find((t) => t.name === 'ingest')!;
-    expect(ingestA.input_schema).toMatchObject({ type: 'object' });
   });
 
   it("ingest tool requires `source`", () => {
@@ -29,47 +21,45 @@ describe('tool definitions', () => {
   });
 });
 
-function makeBrain(): { brain: BrainSkill; mocks: Record<string, ReturnType<typeof vi.fn>> } {
-  const mocks = {
-    ingest: vi.fn(async () => ({ brainId: 1, chunksUploaded: 1, chunksDeduped: 0, source: { type: 'text', ref: '<text>', fetchedAt: '' } })),
-    query: vi.fn(async () => ({ response: 'hi', stored: false, sources: [] })),
-    listMyBrains: vi.fn(async () => []),
-    ensureReady: vi.fn(async () => undefined),
-  };
+function makeBrain() {
+  const ingest = vi.fn(async () => ({
+    dir: '/tmp/x',
+    slug: '2026-01-01-x',
+    files: [],
+    chunksWritten: 1,
+    source: { type: 'text', ref: '<text>', fetchedAt: '2026-01-01T00:00:00Z' },
+  }));
+  const list = vi.fn(async () => []);
   const brain = {
     config: {} as BrainSkill['config'],
-    ingest: mocks.ingest,
-    query: mocks.query,
-    listMyBrains: mocks.listMyBrains,
-    ensureReady: mocks.ensureReady,
+    ingest,
+    list,
   } as unknown as BrainSkill;
-  return { brain, mocks };
+  return { brain, ingest, list };
 }
 
 describe('executeBrainSkillTool', () => {
-  it('routes ingest with all optional args forwarded', async () => {
-    const { brain, mocks } = makeBrain();
+  it('routes ingest with optional outputDir forwarded', async () => {
+    const { brain, ingest } = makeBrain();
     await executeBrainSkillTool(
-      { name: 'ingest', args: { source: 'hello', brainId: 7, encrypted: true } },
+      { name: 'ingest', args: { source: 'hello', outputDir: '/tmp/k' } },
       brain,
     );
-    expect(mocks.ingest).toHaveBeenCalledWith('hello', { brainId: 7, encrypted: true });
+    expect(ingest).toHaveBeenCalledWith('hello', { outputDir: '/tmp/k' });
   });
 
-  it('routes query and forwards brainId only when provided', async () => {
-    const { brain, mocks } = makeBrain();
-    await executeBrainSkillTool({ name: 'query', args: { message: 'q' } }, brain);
-    expect(mocks.query).toHaveBeenCalledWith('q', {});
-    await executeBrainSkillTool({ name: 'query', args: { message: 'q', brainId: 7 } }, brain);
-    expect(mocks.query).toHaveBeenLastCalledWith('q', { brainId: 7 });
+  it('routes ingest without outputDir', async () => {
+    const { brain, ingest } = makeBrain();
+    await executeBrainSkillTool({ name: 'ingest', args: { source: 'hello' } }, brain);
+    expect(ingest).toHaveBeenCalledWith('hello', {});
   });
 
-  it('list_brains and ensure_ready return their natural results', async () => {
-    const { brain } = makeBrain();
-    const list = await executeBrainSkillTool({ name: 'list_brains', args: {} }, brain);
-    expect(list).toEqual([]);
-    const ok = await executeBrainSkillTool({ name: 'ensure_ready', args: {} }, brain);
-    expect(ok).toEqual({ ok: true });
+  it('routes list_sources, forwarding outputDir when provided', async () => {
+    const { brain, list } = makeBrain();
+    await executeBrainSkillTool({ name: 'list_sources', args: {} }, brain);
+    expect(list).toHaveBeenCalledWith(undefined);
+    await executeBrainSkillTool({ name: 'list_sources', args: { outputDir: '/k' } }, brain);
+    expect(list).toHaveBeenLastCalledWith('/k');
   });
 
   it('throws on unknown tool', async () => {

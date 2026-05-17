@@ -10,6 +10,7 @@ export interface BrainSkillEnv {
   chain?: string;
   walletAddress?: string;
   privateKey?: string;
+  outputDir?: string;
 }
 
 export function loadEnv(): BrainSkillEnv {
@@ -19,6 +20,7 @@ export function loadEnv(): BrainSkillEnv {
     chain: env.BRAIN_CHAIN,
     walletAddress: env.BRAIN_WALLET_ADDRESS,
     privateKey: env.BRAIN_PRIVATE_KEY,
+    outputDir: env.BRAIN_OUTPUT_DIR,
   };
 }
 

@@ -1,7 +1,7 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createBrainSkill } from '../src/index.js';
 import { chunkSource } from '../src/rag/index.js';
 import type { LoadedSource } from '../src/sources/index.js';
@@ -39,112 +39,63 @@ describe('chunkSource', () => {
   });
 });
 
-describe('createBrainSkill ingest/query', () => {
-  let homedir: string;
-  const ORIGINAL = { home: process.env.HOME };
-
+describe('createBrainSkill ingest/list (file-output)', () => {
+  let outDir: string;
   beforeEach(async () => {
-    homedir = await mkdtemp(join(tmpdir(), 'brain-skill-home-'));
-    process.env.HOME = homedir;
+    outDir = await mkdtemp(join(tmpdir(), 'brain-skill-out-'));
   });
   afterEach(async () => {
-    process.env.HOME = ORIGINAL.home;
-    await rm(homedir, { recursive: true, force: true });
-    vi.unstubAllGlobals();
+    await rm(outDir, { recursive: true, force: true });
   });
 
-  function stubFetch(routes: Record<string, (init: RequestInit) => Response | Promise<Response>>) {
-    const calls: { url: string; init: RequestInit }[] = [];
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (url: string, init: RequestInit = {}) => {
-        calls.push({ url, init });
-        for (const [pattern, handler] of Object.entries(routes)) {
-          if (url.includes(pattern)) return handler(init);
-        }
-        return new Response('not found', { status: 404 });
-      }),
-    );
-    return calls;
-  }
+  it('ingest writes per-chunk files + per-source README + INDEX', async () => {
+    const brain = createBrainSkill({ outputDir: outDir });
+    const result = await brain.ingest('# Title\n\nFirst paragraph.\n\n## Section\n\nSecond paragraph.');
+    expect(result.chunksWritten).toBeGreaterThan(0);
+    expect(result.dir).toContain(outDir);
+    expect(result.files.some((f) => f.endsWith('README.md'))).toBe(true);
+    expect(result.files.some((f) => /chunk-\d+\.md$/.test(f))).toBe(true);
 
-  const json = (body: unknown, status = 200) =>
-    new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+    const indexPath = join(outDir, 'INDEX.md');
+    const indexContent = await readFile(indexPath, 'utf8');
+    expect(indexContent).toContain('# Knowledge');
+    expect(indexContent).toContain(result.slug);
 
-  it('end-to-end: auto-setup → upload (plaintext) → cache hashes', async () => {
-    const calls = stubFetch({
-      '/permit/import': () => json({ ok: true }),
-      '/subscribe': () => json({ txHash: '0x', expiresAt: '', tier: 'week' }),
-      '/brains/mine': () => json([]),
-      '/brains/create': () => json({ id: 7, owner_address: '0xabc', title: 'My Brain', description: '', tags: [], published: false, created_at: '' }),
-      '/upload': () => json({ brainId: 7, estimatedChunks: 1 }),
-    });
+    const readmePath = join(result.dir, 'README.md');
+    const readme = await readFile(readmePath, 'utf8');
+    expect(readme).toMatch(/^---\n/);
+    expect(readme).toContain(`slug: ${result.slug}`);
+    expect(readme).toContain('## Chunks');
+  });
 
-    const brain = createBrainSkill({ walletAddress: '0xabc' });
+  it('chunk files contain YAML frontmatter with content_hash and ingested_at', async () => {
+    const brain = createBrainSkill({ outputDir: outDir });
     const result = await brain.ingest('hello world');
-    expect(result.brainId).toBe(7);
-    expect(result.chunksUploaded).toBe(1);
-    expect(result.chunksDeduped).toBe(0);
-
-    const paths = calls.map((c) => c.url);
-    expect(paths.some((u) => u.endsWith('/permit/import'))).toBe(true);
-    expect(paths.some((u) => u.endsWith('/subscribe'))).toBe(true);
-    expect(paths.some((u) => u.endsWith('/brains/mine'))).toBe(true);
-    expect(paths.some((u) => u.endsWith('/brains/create'))).toBe(true);
-    expect(paths.some((u) => u.endsWith('/upload'))).toBe(true);
+    const chunkPath = result.files.find((f) => /chunk-\d+\.md$/.test(f))!;
+    const content = await readFile(chunkPath, 'utf8');
+    expect(content).toMatch(/^---\n/);
+    expect(content).toMatch(/content_hash: [0-9a-f]{64}/);
+    expect(content).toMatch(/ingested_at: \d{4}-\d{2}-\d{2}T/);
+    expect(content).toContain('hello world');
   });
 
-  it('skips already-uploaded chunks on re-ingest of the same source', async () => {
-    stubFetch({
-      '/permit/import': () => json({ ok: true }),
-      '/subscribe': () => json({ txHash: '0x', expiresAt: '', tier: 'week' }),
-      '/brains/mine': () => json([{ id: 7, owner_address: '0xabc', title: 'My Brain', description: '', tags: [], published: false, created_at: '' }]),
-      '/upload': () => json({ brainId: 7, estimatedChunks: 1 }),
-    });
-
-    const brain = createBrainSkill({ walletAddress: '0xabc' });
-    await brain.ingest('the same content');
-    const second = await brain.ingest('the same content');
-    expect(second.chunksUploaded).toBe(0);
-    expect(second.chunksDeduped).toBe(1);
+  it('list returns previously ingested sources, newest first', async () => {
+    const brain = createBrainSkill({ outputDir: outDir });
+    await brain.ingest('<html><head><title>First Source</title></head><body>x</body></html>');
+    await brain.ingest('<html><head><title>Second Source</title></head><body>y</body></html>');
+    const sources = await brain.list();
+    expect(sources.length).toBe(2);
+    expect(sources[0]!.ingestedAt >= sources[1]!.ingestedAt).toBe(true);
   });
 
-  it('encrypted ingest sends keyHigh/keyLow/nonce + encrypted=true', async () => {
-    let uploadInit: RequestInit | undefined;
-    stubFetch({
-      '/permit/import': () => json({ ok: true }),
-      '/subscribe': () => json({ txHash: '0x', expiresAt: '', tier: 'week' }),
-      '/brains/mine': () => json([{ id: 7, owner_address: '0xabc', title: 'My Brain', description: '', tags: [], published: false, created_at: '' }]),
-      '/upload': (init) => {
-        uploadInit = init;
-        return json({ brainId: 7, estimatedChunks: 1, encrypted: true });
-      },
-    });
-
-    const brain = createBrainSkill({ walletAddress: '0xabc' });
-    await brain.ingest('private content', { encrypted: true });
-    const form = uploadInit?.body as FormData;
-    expect(form.get('encrypted')).toBe('true');
-    expect(form.get('keyHigh')).toMatch(/^[0-9a-f]{32}$/);
-    expect(form.get('keyLow')).toMatch(/^[0-9a-f]{32}$/);
-    expect(form.get('nonce')).toMatch(/^[0-9a-f]{24}$/);
-  });
-
-  it('query() routes to /chat with mode=learn', async () => {
-    let chatInit: RequestInit | undefined;
-    stubFetch({
-      '/permit/import': () => json({ ok: true }),
-      '/subscribe': () => json({ txHash: '0x', expiresAt: '', tier: 'week' }),
-      '/chat': (init) => {
-        chatInit = init;
-        return json({ response: 'an answer', stored: false, sources: [] });
-      },
-    });
-
-    const brain = createBrainSkill({ walletAddress: '0xabc' });
-    const out = await brain.query('what?', { brainId: 7 });
-    expect(out.response).toBe('an answer');
-    const body = JSON.parse(chatInit?.body as string);
-    expect(body).toEqual({ message: 'what?', brainId: 7, mode: 'learn' });
+  it('--out option overrides config outputDir', async () => {
+    const brain = createBrainSkill({ outputDir: '/should/not/be/used' });
+    const otherOut = await mkdtemp(join(tmpdir(), 'brain-other-'));
+    try {
+      const result = await brain.ingest('hello', { outputDir: otherOut });
+      expect(result.dir).toContain(otherOut);
+    } finally {
+      await rm(otherOut, { recursive: true, force: true });
+    }
   });
 });

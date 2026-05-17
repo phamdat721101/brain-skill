@@ -57,7 +57,15 @@ export interface RestClientState {
 export class RestClient {
   readonly state: RestClientState = { subscribed: false, hasPermit: false };
 
-  constructor(private readonly cfg: ResolvedBrainSkillConfig) {}
+  constructor(private readonly cfg: ResolvedBrainSkillConfig) {
+    if (!cfg.walletAddress) {
+      // RestClient is dormant in v0.3 (cloud sync is opt-in). If a caller
+      // constructs it explicitly without a wallet, fail clearly.
+      throw new Error(
+        'RestClient requires walletAddress. Set BRAIN_WALLET_ADDRESS or pass walletAddress to createBrainSkill().',
+      );
+    }
+  }
 
   // ───────── brains ─────────
   listBrains(page = 1) {
@@ -106,14 +114,14 @@ export class RestClient {
     return this.request<{ ok: true }>('/permit/import', {
       method: 'POST',
       body: JSON.stringify({
-        userAddress: this.cfg.walletAddress,
+        userAddress: this.cfg.walletAddress!,
         serializedPermit,
       }),
     });
   }
   async permitStatus(): Promise<PermitStatus> {
     const url = `${this.cfg.apiUrl}/permit/status?address=${encodeURIComponent(
-      this.cfg.walletAddress,
+      this.cfg.walletAddress!,
     )}`;
     const res = await fetch(url);
     if (!res.ok) throw new BrainSkillError(`permit/status: ${res.status}`);
@@ -145,7 +153,7 @@ export class RestClient {
   // ───────── transport ─────────
   private headers(isMultipart: boolean): Record<string, string> {
     const h: Record<string, string> = {
-      'x-wallet-address': this.cfg.walletAddress,
+      'x-wallet-address': this.cfg.walletAddress!,
       'x-chain': this.cfg.chain,
     };
     if (!isMultipart) h['Content-Type'] = 'application/json';

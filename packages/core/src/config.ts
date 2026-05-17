@@ -1,48 +1,49 @@
 import { loadEnv } from './env.js';
-import { MissingConfigError } from './errors.js';
 
 const DEFAULT_API_URL = 'https://13-229-63-192.sslip.io';
 const DEFAULT_CHAIN = 'arbitrum-sepolia';
+const DEFAULT_OUTPUT_DIR = './knowledge';
 
 /**
- * User-supplied config. Every field is optional here; missing values fall
- * back to the matching `BRAIN_*` env var, then to a sensible default.
+ * User-supplied config. Every field is optional; missing values fall back to
+ * the matching `BRAIN_*` env var, then to a sensible default.
+ *
+ * `walletAddress` / `privateKey` / `apiUrl` are dormant in v0.3 (the file-
+ * output flow does not need them). They stay in the schema so the optional
+ * cloud-sync feature can be re-activated without an API change.
  */
 export interface BrainSkillConfig {
-  /** Base URL of the fhe-ai-context API. Defaults to the public testnet endpoint. */
+  /** Where ingest writes markdown files. Default: `./knowledge`. */
+  outputDir?: string;
+  /** Cloud-sync API base URL (dormant in v0.3). */
   apiUrl?: string;
-  /** Chain name. Defaults to `arbitrum-sepolia`. */
+  /** Chain name (dormant in v0.3). */
   chain?: string;
-  /** Owner wallet address (`0x…`). Required either here or via `BRAIN_WALLET_ADDRESS`. */
+  /** Owner wallet address (dormant in v0.3). */
   walletAddress?: string;
-  /** Private key (`0x…`) used for future signer-required flows. */
+  /** Private key for cloud sync (dormant in v0.3). */
   privateKey?: string;
-  /** Auto-handle subscribe + FHE permit on first ingest. Default: `true`. */
+  /** Auto-handle subscribe + FHE permit on cloud sync. Default: `true`. */
   autoSetup?: boolean;
 }
 
-/** Fully resolved (validated, defaults applied) configuration. */
+/** Fully resolved (defaults applied) configuration. */
 export interface ResolvedBrainSkillConfig {
+  outputDir: string;
   apiUrl: string;
   chain: string;
-  walletAddress: string;
+  walletAddress?: string;
   privateKey?: string;
   autoSetup: boolean;
 }
 
-/**
- * Merge env vars and explicit config, apply defaults, validate required fields.
- * @throws {@link MissingConfigError} when `walletAddress` is unavailable.
- */
 export function resolveConfig(input: BrainSkillConfig = {}): ResolvedBrainSkillConfig {
   const env = loadEnv();
-  const walletAddress = input.walletAddress ?? env.walletAddress;
-  if (!walletAddress) throw new MissingConfigError('walletAddress');
-
   return {
+    outputDir: input.outputDir ?? env.outputDir ?? DEFAULT_OUTPUT_DIR,
     apiUrl: input.apiUrl ?? env.apiUrl ?? DEFAULT_API_URL,
     chain: input.chain ?? env.chain ?? DEFAULT_CHAIN,
-    walletAddress,
+    walletAddress: input.walletAddress ?? env.walletAddress,
     privateKey: input.privateKey ?? env.privateKey,
     autoSetup: input.autoSetup ?? true,
   };
