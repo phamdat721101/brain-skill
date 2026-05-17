@@ -1,0 +1,8 @@
+node_modules
+dist
+*.log
+.env
+.env.brain
+.brain-skill-cache.json
+.DS_Store
+coverage

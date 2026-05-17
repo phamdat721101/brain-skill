@@ -1,0 +1,23 @@
+{
+  "name": "@brain-skill/cli",
+  "version": "0.1.0",
+  "description": "brain-skill CLI — npx brain-skill add | init | ingest | query | mcp",
+  "type": "module",
+  "bin": {
+    "brain-skill": "./dist/bin.js"
+  },
+  "files": [
+    "dist",
+    "templates"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "vitest run --passWithNoTests",
+    "clean": "rm -rf dist"
+  },
+  "dependencies": {
+    "@brain-skill/mcp": "*",
+    "brain-skill": "*",
+    "commander": "^12.1.0"
+  }
+}
